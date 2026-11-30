@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "../../auth/AuthContext";
-import { useApi, useApiQuery } from "../../api/useApi";
+import { API_BASE, useApi, useApiQuery } from "../../api/useApi";
 import { STATUS_FLOW } from "../../api/types";
 import type { Order, OrderStatus, Product } from "../../api/types";
 import { OrderStatusBadge } from "../../components/OrderStatusBadge";
@@ -8,14 +8,19 @@ import { QueryState } from "../../components/QueryState";
 
 const nextStatus = (s: OrderStatus) => STATUS_FLOW[STATUS_FLOW.indexOf(s as (typeof STATUS_FLOW)[number]) + 1];
 const isTerminal = (s: OrderStatus) => s === "ENTREGADO" || s === "CANCELADO";
+// La factura se emite sola al ACEPTAR el pedido, así que existe desde ACEPTADO en adelante (nunca en CREADO/CANCELADO).
+const hasInvoice = (s: OrderStatus) => s !== "CREADO" && s !== "CANCELADO";
+const BTN = "rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100";
 
 export function OrdersPage() {
-  const { account } = useAuth();
+  const { account, getToken, logout } = useAuth();
   const api = useApi();
+  const isAdmin = account?.roles.includes("Admin") ?? false;
   const canManage = account?.roles.some((r) => r === "Operador" || r === "Admin") ?? false;
   const { data: orders, error, loading, reload } = useApiQuery<Order[]>("/api/orders");
   const [showForm, setShowForm] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   async function changeStatus(id: string, status: OrderStatus) {
     setActionError(null);
@@ -25,6 +30,57 @@ export function OrdersPage() {
     } catch (e) {
       setActionError((e as Error).message);
     }
+  }
+
+  async function generateInvoice(id: string) {
+    setActionError(null);
+    setNotice(null);
+    try {
+      await api(`/api/orders/${id}/invoice`, { method: "POST" });
+      setNotice("Factura solicitada. En unos segundos podrás verla o descargarla.");
+    } catch (e) {
+      setActionError((e as Error).message);
+    }
+  }
+
+  // Fetch aparte: el endpoint devuelve el PDF en bytes y useApi siempre parsea JSON.
+  async function fetchInvoice(id: string): Promise<string | null> {
+    setActionError(null);
+    setNotice(null);
+    const token = await getToken();
+    const res = await fetch(`${API_BASE}/api/invoices/${id}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (res.status === 401) {
+      logout();
+      return null;
+    }
+    if (res.status === 404) {
+      setActionError("La factura aún no está generada.");
+      return null;
+    }
+    if (!res.ok) {
+      setActionError(`Error ${res.status}`);
+      return null;
+    }
+    return URL.createObjectURL(await res.blob());
+  }
+
+  async function downloadInvoice(id: string) {
+    const url = await fetchInvoice(id);
+    if (!url) return;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `factura-${id}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function viewInvoice(id: string) {
+    const url = await fetchInvoice(id);
+    if (!url) return;
+    if (!window.open(url, "_blank")) setActionError("El navegador bloqueó la ventana. Permite popups o usa Descargar.");
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
   return (
@@ -50,6 +106,7 @@ export function OrdersPage() {
       )}
 
       <QueryState loading={loading} error={error ?? actionError} />
+      {notice && <p className="mb-3 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p>}
 
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
@@ -59,7 +116,7 @@ export function OrdersPage() {
               <th className="px-4 py-2 font-medium">Items</th>
               <th className="px-4 py-2 font-medium">Total</th>
               <th className="px-4 py-2 font-medium">Estado</th>
-              {canManage && <th className="px-4 py-2 font-medium">Acciones</th>}
+              <th className="px-4 py-2 font-medium">Acciones</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -84,28 +141,42 @@ export function OrdersPage() {
                   <td className="px-4 py-3">
                     <OrderStatusBadge status={o.status} />
                   </td>
-                  {canManage && (
-                    <td className="px-4 py-3">
-                      <div className="flex gap-2">
-                        {next && !isTerminal(o.status) && (
-                          <button
-                            onClick={() => changeStatus(o.id, next)}
-                            className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
-                          >
-                            Marcar {next.replace("_", " ")}
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-2">
+                      {canManage && next && !isTerminal(o.status) && (
+                        <button onClick={() => changeStatus(o.id, next)} className={BTN}>
+                          Marcar {next.replace("_", " ")}
+                        </button>
+                      )}
+                      {canManage && !isTerminal(o.status) && (
+                        <button
+                          onClick={() => changeStatus(o.id, "CANCELADO")}
+                          className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
+                        >
+                          Cancelar
+                        </button>
+                      )}
+                      {hasInvoice(o.status) && (
+                        <>
+                          <button onClick={() => viewInvoice(o.id)} className={BTN}>
+                            Ver factura
                           </button>
-                        )}
-                        {!isTerminal(o.status) && (
                           <button
-                            onClick={() => changeStatus(o.id, "CANCELADO")}
-                            className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
+                            onClick={() => downloadInvoice(o.id)}
+                            className="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-700"
                           >
-                            Cancelar
+                            Descargar factura
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  )}
+                        </>
+                      )}
+                      {/* Solo por si un pedido aceptado antes de la emisión automática no tiene factura. */}
+                      {isAdmin && hasInvoice(o.status) && (
+                        <button onClick={() => generateInvoice(o.id)} className={BTN}>
+                          Generar factura
+                        </button>
+                      )}
+                    </div>
+                  </td>
                 </tr>
               );
             })}

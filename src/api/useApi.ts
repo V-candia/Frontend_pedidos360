@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8090";
+export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8090";
 
 export function useApi() {
   const { getToken, logout } = useAuth();
@@ -31,13 +31,15 @@ export function useApi() {
   );
 }
 
-export function useApiQuery<T>(path: string) {
+/** path = null desactiva la consulta (p. ej. endpoints que solo ciertos roles pueden llamar). */
+export function useApiQuery<T>(path: string | null) {
   const api = useApi();
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(path !== null);
 
   const reload = useCallback(() => {
+    if (path === null) return;
     setLoading(true);
     api<T>(path)
       .then((d) => {
