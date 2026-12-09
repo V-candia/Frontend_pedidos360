@@ -24,4 +24,5 @@ export type Kpis = {
   salesByHour: { hour: string; total: number }[];
   leadTimeAvgMinutes: number;
   activeOrdersByStatus: Record<string, number>;
+  bestSellers: { productId: string; productName: string; qty: number; revenue: number }[];
 };

@@ -41,6 +41,18 @@ export function ReportsPage() {
                 ))}
               </ul>
             </section>
+            <section className="rounded-lg border border-slate-200 bg-white p-4">
+              <h2 className="mb-2 text-sm font-semibold text-slate-900">Más vendidos</h2>
+              <ol className="space-y-1.5 text-sm text-slate-600">
+                {data.bestSellers.map((p, i) => (
+                  <li key={p.productId} className="flex justify-between gap-2">
+                    <span className="truncate">{i + 1}. {p.productName}</span>
+                    <span className="shrink-0 font-medium text-slate-900">{p.qty} und.</span>
+                  </li>
+                ))}
+                {data.bestSellers.length === 0 && <li className="text-slate-400">Sin ventas.</li>}
+              </ol>
+            </section>
           </div>
         </div>
       )}
